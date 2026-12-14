@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nextcandle</title>
+<meta name="description" content="Local dashboard for the nextcandle signal bot">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#call">Skip to the current call</a>
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M7 3v4M7 17v4M17 6v3M17 15v4" stroke="currentColor" stroke-width="1.6"/><rect x="4.5" y="7" width="5" height="10" rx="1" fill="currentColor"/><rect x="14.5" y="9" width="5" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    <span>nextcandle</span>
+  </div>
+  <dl class="meta">
+    <div><dt>Market</dt><dd id="m-market">-</dd></div>
+    <div><dt>Broker</dt><dd id="m-broker">-</dd></div>
+    <div><dt>Decides</dt><dd id="m-ai">-</dd></div>
+    <div><dt>Status</dt><dd id="m-status">-</dd></div>
+  </dl>
+  <div class="price"><span id="price">-</span><small id="price-chg"></small></div>
+</header>
+
+<main class="grid">
+  <section class="chart" aria-label="Live chart">
+    <canvas id="chart" role="img" aria-label="Candlestick chart of the last candles"></canvas>
+    <div class="legend"><span class="k ema9"></span>EMA 9 <span class="k ema21"></span>EMA 21 <span class="k forming"></span>forming candle</div>
+  </section>
+
+  <section class="call" id="call" aria-live="polite">
+    <h2>Next candle</h2>
+    <div class="timeline" aria-label="Where we are in the current candle">
+      <div class="track"><div class="window" id="tl-window"></div><div class="now" id="tl-now"></div></div>
+      <div class="tl-labels"><span>open</span><span id="tl-capture">capture at -10 s</span><span>close</span></div>
+    </div>
+    <p class="countdown"><span id="countdown">--:--</span> to close</p>
+    <p class="signal" id="signal" data-sig="NO_TRADE">waiting</p>
+    <div class="conf"><div class="conf-bar"><i id="conf-fill"></i><b id="conf-min"></b></div><span id="conf-txt">confidence -</span></div>
+    <p class="reason" id="reason">The first call comes 10 seconds before the current candle closes.</p>
+    <p class="src" id="src"></p>
+    <h3>Rule votes</h3>
+    <ul class="votes" id="votes"></ul>
+    <button class="stop" id="stop" type="button">Stop opening trades</button>
+  </section>
+
+  <section class="score" aria-label="Results">
+    <h2>How the calls did</h2>
+    <table class="scores"><thead><tr><th scope="col">Source</th><th scope="col">Calls</th><th scope="col">Hit rate</th><th scope="col" class="vs">vs coin flip</th></tr></thead><tbody id="scores"></tbody></table>
+    <div class="figures">
+      <div><span>Realised PnL</span><strong id="pnl">-</strong></div>
+      <div><span>Trades</span><strong id="ntrades">-</strong></div>
+      <div><span>Balance</span><strong id="balance">-</strong></div>
+      <div><span>Today</span><strong id="daypnl">-</strong></div>
+    </div>
+    <p class="note">A hit rate near 50% is what next-candle calls usually get. Fees come out of every trade.</p>
+  </section>
+
+  <section class="ledger" aria-label="Trades">
+    <h2>Trades</h2>
+    <div class="scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">Side</th><th scope="col">Entry</th><th scope="col">Exit</th><th scope="col">PnL</th></tr></thead><tbody id="trades"><tr><td colspan="5" class="empty">No trades yet. The bot only trades when a call clears the confidence line.</td></tr></tbody></table></div>
+  </section>
+
+  <section class="log" aria-label="Activity">
+    <h2>Activity</h2>
+    <ol id="events"></ol>
+  </section>
+</main>
+<footer class="foot">nextcandle by <a href="https://t.me/qyyur">@qyyur</a>. Paper trading by default. Not financial advice.</footer>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

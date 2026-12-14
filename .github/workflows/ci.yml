@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: windows-latest
+            python: "3.15"
+          - os: macos-latest
+            python: "3.15"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check .
+      - run: pytest -q
+      - name: Smoke test the CLI offline
+        shell: bash
+        run: |
+          nextcandle --version
+          nextcandle strategies
+          nextcandle backtest --csv nextcandle/sample_data/BTCUSDT_5m_sample.csv --interval 5m
+          nextcandle optimize --csv nextcandle/sample_data/BTCUSDT_5m_sample.csv --interval 5m --train 300 --test 100 --min-signals 5
+          nextcandle demo --pace 0 --cycles 40 --no-dashboard
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t nextcandle .
+      - run: docker run --rm nextcandle nextcandle strategies

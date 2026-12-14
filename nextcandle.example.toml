@@ -1,0 +1,48 @@
+# Copy to nextcandle.toml and edit. Secrets never go in this file: they come from environment variables.
+
+symbol = "BTCUSDT"
+interval = "5m"        # 1m, 3m, 5m, 15m, 30m, 1h ...
+history = 300          # candles kept in memory
+
+[capture]
+lead_seconds = 10      # take the chart this many seconds before the candle closes
+mode = "render"        # "render" draws the chart locally (fast); "browser" screenshots a URL
+url = ""               # browser mode only, e.g. a TradingView chart link
+candles = 120
+
+[ai]
+enabled = true
+provider = "gemini"    # "gemini" needs GEMINI_API_KEY, "groq" needs GROQ_API_KEY
+model = ""             # empty = gemini-3.5-flash-lite / qwen/qwen3.8-27b
+timeout_seconds = 8    # answers later than this become NO_TRADE
+send_image = true
+send_strategy_votes = true
+call_when = "always"   # "rules_fire" asks the AI only when the rules have a candidate (saves free quota)
+daily_request_budget = 450
+
+[strategy]
+names = []             # empty = all non-baseline strategies; see "nextcandle strategies"
+params_file = ""       # e.g. "runs/best.json" written by "nextcandle optimize --save"
+min_agreement = 0.6
+
+[risk]
+trade_amount = 20      # quote currency per trade
+max_trades = 50        # per session
+min_confidence = 0.65
+daily_loss_cap = 25
+cooldown_candles = 1
+kill_switch_file = "STOP"   # touch STOP to stop opening trades
+
+[execution]
+broker = "paper"       # paper | binance-spot-testnet | binance-futures-testnet | binance-spot-live | binance-futures-live
+i_understand_live_risk = false
+fee_bps = 10
+slippage_bps = 2
+starting_balance = 1000
+hold_candles = 1
+ledger_path = "runs/ledger.jsonl"
+
+[dashboard]
+enabled = true
+host = "127.0.0.1"
+port = 8710

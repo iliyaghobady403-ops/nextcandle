@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nextcandle"
+version = "0.1.0"
+description = "Next-candle BUY / SELL / NO TRADE signals from an AI vision model plus 21 classic price-action rules, with paper trading, walk-forward testing and a local dashboard."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "qyyur", url = "https://t.me/qyyur" }]
+keywords = ["trading", "gemini", "binance", "backtest", "walk-forward", "price-action", "candlestick"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+  "google-genai>=3.9",
+  "httpx>=0.28",
+  "websockets>=15",
+  "pydantic>=2.11",
+  "numpy>=2.2",
+  "matplotlib>=3.10",
+  "fastapi>=0.120",
+  "uvicorn>=0.35",
+]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.55"]
+dev = ["pytest>=8.4", "pytest-asyncio>=1.0", "ruff>=0.12"]
+
+[project.scripts]
+nextcandle = "nextcandle.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/iliyaghobady403-ops/nextcandle"
+Issues = "https://github.com/iliyaghobady403-ops/nextcandle/issues"
+Creator = "https://t.me/qyyur"
+
+[tool.hatch.build.targets.wheel]
+packages = ["nextcandle"]
+
+[tool.hatch.build.targets.sdist]
+include = ["nextcandle", "tests", "README.md", "LICENSE", "nextcandle.example.toml"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "B008", "UP040"]
