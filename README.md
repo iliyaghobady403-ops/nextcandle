@@ -51,9 +51,9 @@ This trades on paper against live Binance prices (public data, no account needed
 
 ## AI: works with no key, better with one
 
-Out of the box `ai.provider = "auto"` picks Gemini if `GEMINI_API_KEY` is set, then Groq if `GROQ_API_KEY` is set, then Z.ai if `ZAI_API_KEY` is set, and otherwise a chain of free keyless vision gateways: [Kilo Gateway](https://kilo.ai) (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`), then [BlockRun](https://blockrun.ai), then OVHcloud AI Endpoints (`qwen3-vl-30b-a3b`). No signup, no Authorization header. If one gateway is busy (HTTP 429) the next one is tried, as long as there's time left before the deadline; when none answers in time the candle is skipped.
+Out of the box `ai.provider = "auto"` picks Gemini if `GEMINI_API_KEY` is set, then Groq if `GROQ_API_KEY` is set, then Z.ai if `ZAI_API_KEY` is set, and otherwise a chain of free keyless vision gateways: [Kilo Gateway](https://kilo.ai) with `nvidia/nemotron-3.5-super-vl:free` (120B vision model, about 2-3 s), then Kilo's `nemotron-3-nano-omni`, then [BlockRun](https://blockrun.ai), then OVHcloud AI Endpoints (`qwen3-vl-30b-a3b`). No signup, no Authorization header. If one gateway is busy (HTTP 429) the next one is tried, as long as there's time left before the deadline; when none answers in time the candle is skipped.
 
-The keyless gateways are shared and rate-limited per IP (Kilo allows about 200 requests an hour, BlockRun 100), so a 1m chart (60 calls an hour) fits, but don't run several bots from one IP. Your chart image and indicator numbers go to whichever gateway answers, so use a key of your own if that bothers you. To turn it off: `ai.allow_keyless = false` (then the rules decide alone and the dashboard says "rules only (AI off)"), or `--no-ai`. Details and measured latency: [docs/free-keyless-ai.md](docs/free-keyless-ai.md).
+The keyless gateways are shared and rate-limited per IP (Kilo allows about 200 requests an hour, BlockRun 100), so a 1m chart (60 calls an hour) fits, but don't run several bots from one IP. If you have HTTP proxies, `NEXTCANDLE_KEYLESS_PROXIES="http://host:port,http://host2:port"` makes the bot retry a 429 through the next one. Your chart image and indicator numbers go to whichever gateway answers, so use a key of your own if that bothers you. To turn it off: `ai.allow_keyless = false` (then the rules decide alone and the dashboard says "rules only (AI off)"), or `--no-ai`. Details and measured latency: [docs/free-keyless-ai.md](docs/free-keyless-ai.md).
 
 **Gemini.** Create a free key in [Google AI Studio](https://aistudio.google.com/apikey), then:
 
@@ -66,7 +66,7 @@ The default model is `gemini-3.5-flash-lite`: it's on the free tier, handles ima
 
 **Groq.** Set `GROQ_API_KEY` and run with `--ai-provider groq` (or `ai.provider = "groq"` in the config). It uses `qwen/qwen3.8-27b`, Groq's vision model. The free tier is 10 requests a minute and 100 a day, so use `call_when = "rules_fire"` or a 15m chart.
 
-**Z.ai.** A free key from [z.ai](https://z.ai) in `ZAI_API_KEY` (or `--ai-provider zai`) gives `glm-4.6v-flash`, a free vision model, asked with thinking off (about 3.5 s). It's often busy (HTTP 429, code 1305 "overloaded"): the bot retries once if there's time, then falls through to the keyless gateways and finally to `glm-4.5-flash` (text only, also free). With `allow_keyless = false` the chain is just the two Z.ai models.
+**Z.ai.** A free key from [z.ai](https://z.ai) in `ZAI_API_KEY` (or `--ai-provider zai`) gives `glm-4.6v-flash`, a free vision model, asked with thinking off (about 3.5 s). It's often busy (HTTP 429, code 1305 "overloaded"): the bot retries once if there's time, Because it's slow and busy, Z.ai sits after the keyless gateways in the chain (kilo > blockrun > ovh > glm-4.6v-flash > `glm-4.5-flash`, text only). With `allow_keyless = false` the chain is just the two Z.ai models.
 
 Any other OpenAI-compatible endpoint with vision works through `provider = "openai-compatible"`, `base_url` and `api_key_env`.
 

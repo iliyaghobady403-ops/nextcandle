@@ -129,42 +129,65 @@ def test_ai_status_without_keys(settings, monkeypatch):
     assert ai_status(settings)[1].startswith("gemini")
 
 
-def _chain_client(responses, seen):
-    def handler(req: httpx.Request):
-        seen.append(req)
-        host = req.url.host
-        code, content = responses[host]
-        if code == 200:
-            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
-        return httpx.Response(code, text=content)
+def _mock_clients(monkeypatch, responses, seen):
+    """Route every httpx.AsyncClient through a MockTransport; responses: host -> list of (code, text), last repeats."""
+    real = httpx.AsyncClient
 
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    def factory(**kw):
+        proxy = kw.pop("proxy", None)
+
+        def handler(req: httpx.Request):
+            seen.append((req, proxy))
+            seq = responses[req.url.host]
+            code, content = seq.pop(0) if len(seq) > 1 else seq[0]
+            if code == 200:
+                return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+            return httpx.Response(code, text=content)
+
+        return real(transport=httpx.MockTransport(handler), **kw)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
 
 
-async def test_keyless_chain_falls_through_and_sends_no_auth():
+OK_BUY = '{"signal":"BUY","confidence":0.7,"reason":"higher low"}'
+
+
+async def test_keyless_chain_falls_through_and_sends_no_auth(monkeypatch):
     from nextcandle.ai.keyless import BLOCKRUN, KILO, OVH_VL
 
     seen = []
-    p = KeylessChainPredictor((KILO, BLOCKRUN, OVH_VL), timeout_s=5)
-    await p._http.aclose()
-    p._http = _chain_client({"ai-gateway.kilo.ai": (429, "busy"), "blockrun.ai": (200, '{"signal":"BUY","confidence":0.7,"reason":"higher low"}'), "oai.endpoints.kepler.ai.cloud.ovh.net": (500, "x")}, seen)
-    for part in p._parts:
-        part._http = p._http
+    _mock_clients(monkeypatch, {"ai-gateway.kilo.ai": [(429, "busy")], "blockrun.ai": [(200, OK_BUY)], "oai.endpoints.kepler.ai.cloud.ovh.net": [(500, "x")]}, seen)
+    p = KeylessChainPredictor((KILO, BLOCKRUN, OVH_VL), timeout_s=5, proxies=())
     d = await p.predict(b"png", {"a": 1}, 8)
+    await p.aclose()
     assert d.signal is Signal.BUY and d.source == "keyless" and d.model.startswith("blockrun:")
-    assert [r.url.host for r in seen] == ["ai-gateway.kilo.ai", "blockrun.ai"]
-    assert all("authorization" not in r.headers for r in seen)
+    assert [r.url.host for r, _ in seen] == ["ai-gateway.kilo.ai", "blockrun.ai"]
+    assert all("authorization" not in r.headers for r, _ in seen)
 
 
-async def test_keyless_chain_all_down_is_no_trade():
+async def test_keyless_429_rotates_through_proxies_and_sticks(monkeypatch):
+    from nextcandle.ai.keyless import DEFAULT_CHAIN
+
+    seen = []
+    # direct IP exhausted, first proxy answers
+    _mock_clients(monkeypatch, {"ai-gateway.kilo.ai": [(429, "Sign up for free to continue"), (200, OK_BUY)]}, seen)
+    p = KeylessChainPredictor(DEFAULT_CHAIN, timeout_s=5, proxies=("http://127.0.0.1:1", "http://127.0.0.1:2"))
+    assert p.chain[0].model == "nvidia/nemotron-3.5-super-vl:free"
+    d = await p.predict(b"png", {}, 8)
+    assert d.signal is Signal.BUY and d.model == "kilo-vl:nvidia/nemotron-3.5-super-vl:free via proxy 1"
+    assert [px for _, px in seen] == [None, "http://127.0.0.1:1"]
+    d = await p.predict(b"png", {}, 8)  # sticky: goes straight to the proxy that worked
+    await p.aclose()
+    assert [px for _, px in seen][-1] == "http://127.0.0.1:1" and len(seen) == 3
+
+
+async def test_keyless_chain_all_down_is_no_trade(monkeypatch):
     from nextcandle.ai.keyless import BLOCKRUN, KILO
 
-    p = KeylessChainPredictor((KILO, BLOCKRUN), timeout_s=5)
-    await p._http.aclose()
-    p._http = _chain_client({"ai-gateway.kilo.ai": (429, "busy"), "blockrun.ai": (429, "busy")}, [])
-    for part in p._parts:
-        part._http = p._http
+    _mock_clients(monkeypatch, {"ai-gateway.kilo.ai": [(429, "busy")], "blockrun.ai": [(429, "busy")]}, [])
+    p = KeylessChainPredictor((KILO, BLOCKRUN), timeout_s=5, proxies=())
     d = await p.predict(None, {}, 8)
+    await p.aclose()
     assert d.signal is Signal.NO_TRADE and "kilo" in d.error and not d.timed_out
 
 
@@ -175,33 +198,29 @@ async def test_keyless_out_of_time_counts_as_late():
     await p.aclose()
 
 
-async def test_zai_goes_first_with_bearer_retries_busy_then_falls_back(settings, monkeypatch):
+async def test_zai_comes_after_keyless_with_bearer_and_busy_retry(settings, monkeypatch):
     import json as _json
 
     for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("ZAI_API_KEY", "zk")
-    assert ai_status(settings)[1].startswith("zai: glm-4.6v-flash")
+    assert ai_status(settings)[1].startswith("zai: kilo super-vl")
+    monkeypatch.delenv("NEXTCANDLE_KEYLESS_PROXIES", raising=False)
     seen = []
-
-    def handler(req: httpx.Request):
-        seen.append(req)
-        if req.url.host == "api.z.ai":
-            return httpx.Response(429, json={"error": {"code": "1305", "message": "overloaded"}})
-        return httpx.Response(200, json={"choices": [{"message": {"content": '{"signal":"SELL","confidence":0.66,"reason":"lower high"}'}}]})
-
-    real = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    busy = (429, '{"error":{"code":"1305","message":"overloaded"}}')
+    _mock_clients(monkeypatch, {"ai-gateway.kilo.ai": [(429, "x")], "blockrun.ai": [(429, "x")], "oai.endpoints.kepler.ai.cloud.ovh.net": [(429, "x")],
+                                "api.z.ai": [busy, (200, '{"signal":"SELL","confidence":0.66,"reason":"lower high"}')]}, seen)
     p = make_predictor(settings)
     assert isinstance(p, KeylessChainPredictor) and p.name == "zai"
-    assert [b.name for b in p.chain] == ["zai", "kilo", "blockrun", "ovh", "zai-text"]
+    assert [b.name for b in p.chain] == ["kilo-vl", "kilo", "blockrun", "ovh", "zai", "zai-text"]
     d = await p.predict(b"png", {"a": 1}, 9.7)
     await p.aclose()
-    assert d.signal is Signal.SELL and d.source == "zai" and d.model.startswith("kilo:")
-    hosts = [r.url.host for r in seen]
-    assert hosts == ["api.z.ai", "api.z.ai", "ai-gateway.kilo.ai"]  # one retry on 1305, then the keyless chain
-    assert seen[0].headers["authorization"] == "Bearer zk" and "authorization" not in seen[2].headers
-    body = _json.loads(seen[0].content)
+    assert d.signal is Signal.SELL and d.source == "zai" and d.model.startswith("zai:glm-4.6v-flash")
+    reqs = [r for r, _ in seen]
+    hosts = [r.url.host for r in reqs]
+    assert hosts[-2:] == ["api.z.ai", "api.z.ai"]  # one retry on 1305
+    assert reqs[-1].headers["authorization"] == "Bearer zk" and all("authorization" not in r.headers for r in reqs[:-2])
+    body = _json.loads(reqs[-1].content)
     assert body["model"] == "glm-4.6v-flash" and body["max_completion_tokens"] >= 1500
     assert body["thinking"] == {"type": "disabled"} and "response_format" not in body and "reasoning_effort" not in body
 
@@ -210,8 +229,8 @@ def test_zai_chain_skipped_without_key(monkeypatch):
     from nextcandle.ai.keyless import ZAI_CHAIN
 
     monkeypatch.delenv("ZAI_API_KEY", raising=False)
-    p = KeylessChainPredictor(ZAI_CHAIN)
-    assert [b.name for b in p.chain] == ["kilo", "blockrun", "ovh"]
+    p = KeylessChainPredictor(ZAI_CHAIN, proxies=())
+    assert [b.name for b in p.chain] == ["kilo-vl", "kilo", "blockrun", "ovh"]
 
 
 def test_parse_fenced_json_reply():

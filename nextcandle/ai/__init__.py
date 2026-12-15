@@ -42,13 +42,13 @@ def ai_status(s: Settings) -> tuple[bool, str]:
     if p is None:
         return False, "AI off: no GEMINI_API_KEY / GROQ_API_KEY / ZAI_API_KEY and keyless is disabled (rules only)"
     if p == "keyless":
-        return True, "keyless: free gateways, no key (kilo > blockrun > ovh)"
+        return True, "keyless: free gateways, no key (kilo super-vl > kilo nano-omni > blockrun > ovh)"
     if not _key(p, s.ai.api_key_env):
         env = s.ai.api_key_env or " / ".join(KEY_ENV.get(p, ("?",)))
         return False, f"AI off: {env} not set (rules only)"
     if p == "zai":
-        tail = " > kilo > blockrun > ovh" if s.ai.allow_keyless else ""
-        return True, f"zai: glm-4.6v-flash{tail} > glm-4.5-flash (text)"
+        head = "kilo super-vl > kilo nano-omni > blockrun > ovh > " if s.ai.allow_keyless else ""
+        return True, f"zai: {head}glm-4.6v-flash > glm-4.5-flash (text)"
     return True, f"{p}: {s.ai.model or DEFAULT_MODELS.get(p, '?')}"
 
 
