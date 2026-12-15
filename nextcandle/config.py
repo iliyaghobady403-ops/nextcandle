@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
-PROVIDERS = ("auto", "gemini", "groq", "keyless", "openai-compatible")
+PROVIDERS = ("auto", "gemini", "groq", "zai", "keyless", "openai-compatible")
 
 BROKERS = (
     "paper",

@@ -5,14 +5,14 @@ import os
 from ..config import Settings
 from .base import Predictor
 from .gemini import GeminiPredictor
-from .keyless import KeylessChainPredictor
+from .keyless import DEFAULT_CHAIN, ZAI_CHAIN, ZAI_ONLY_CHAIN, KeylessChainPredictor
 from .mock import MockPredictor
 from .openai_compat import GROQ_BASE, GROQ_VISION_MODEL, OpenAICompatPredictor
 
 __all__ = ["Predictor", "GeminiPredictor", "MockPredictor", "OpenAICompatPredictor", "KeylessChainPredictor", "make_predictor", "ai_status", "resolve_provider"]
 
-DEFAULT_MODELS = {"gemini": "gemini-3.5-flash-lite", "groq": GROQ_VISION_MODEL}
-KEY_ENV = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "groq": ("GROQ_API_KEY",), "openai-compatible": ("OPENAI_API_KEY",)}
+DEFAULT_MODELS = {"gemini": "gemini-3.5-flash-lite", "groq": GROQ_VISION_MODEL, "zai": "glm-4.6v-flash"}
+KEY_ENV = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "groq": ("GROQ_API_KEY",), "zai": ("ZAI_API_KEY",), "openai-compatible": ("OPENAI_API_KEY",)}
 
 
 def _key(provider: str, override_env: str = "") -> str | None:
@@ -24,11 +24,11 @@ def _key(provider: str, override_env: str = "") -> str | None:
 
 
 def resolve_provider(s: Settings) -> str | None:
-    """'auto' becomes gemini or groq when their key is set, otherwise the keyless chain (if allowed)."""
+    """'auto' becomes gemini, groq or zai (first whose key is set), otherwise the keyless chain (if allowed)."""
     p = s.ai.provider
     if p != "auto":
         return p
-    for cand in ("gemini", "groq"):
+    for cand in ("gemini", "groq", "zai"):
         if _key(cand):
             return cand
     return "keyless" if s.ai.allow_keyless else None
@@ -40,12 +40,15 @@ def ai_status(s: Settings) -> tuple[bool, str]:
         return False, "AI turned off in config (rules only)"
     p = resolve_provider(s)
     if p is None:
-        return False, "AI off: no GEMINI_API_KEY / GROQ_API_KEY and keyless is disabled (rules only)"
+        return False, "AI off: no GEMINI_API_KEY / GROQ_API_KEY / ZAI_API_KEY and keyless is disabled (rules only)"
     if p == "keyless":
         return True, "keyless: free gateways, no key (kilo > blockrun > ovh)"
     if not _key(p, s.ai.api_key_env):
         env = s.ai.api_key_env or " / ".join(KEY_ENV.get(p, ("?",)))
         return False, f"AI off: {env} not set (rules only)"
+    if p == "zai":
+        tail = " > kilo > blockrun > ovh" if s.ai.allow_keyless else ""
+        return True, f"zai: glm-4.6v-flash{tail} > glm-4.5-flash (text)"
     return True, f"{p}: {s.ai.model or DEFAULT_MODELS.get(p, '?')}"
 
 
@@ -55,7 +58,10 @@ def make_predictor(s: Settings) -> Predictor | None:
         return None
     p = resolve_provider(s)
     if p == "keyless":
-        return KeylessChainPredictor(timeout_s=s.ai.timeout_seconds, daily_budget=s.ai.daily_request_budget)
+        return KeylessChainPredictor(DEFAULT_CHAIN, timeout_s=s.ai.timeout_seconds, daily_budget=s.ai.daily_request_budget)
+    if p == "zai":
+        chain = ZAI_CHAIN if s.ai.allow_keyless else ZAI_ONLY_CHAIN
+        return KeylessChainPredictor(chain, timeout_s=s.ai.timeout_seconds, daily_budget=s.ai.daily_request_budget, name="zai")
     key = _key(p, s.ai.api_key_env)
     assert key and p
     model = s.ai.model or DEFAULT_MODELS.get(p, "")

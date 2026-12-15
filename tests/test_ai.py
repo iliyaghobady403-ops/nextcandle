@@ -110,7 +110,7 @@ async def test_mock_predictor_follows_votes():
 
 
 def test_ai_status_without_keys(settings, monkeypatch):
-    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "ZAI_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     ok, why = ai_status(settings)  # provider "auto" falls back to the keyless chain
     assert ok and "keyless" in why
@@ -173,3 +173,49 @@ async def test_keyless_out_of_time_counts_as_late():
     d = await p.predict(None, {}, 0.5)  # under 1 s left: no backend is even tried
     assert d.signal is Signal.NO_TRADE and d.timed_out
     await p.aclose()
+
+
+async def test_zai_goes_first_with_bearer_retries_busy_then_falls_back(settings, monkeypatch):
+    import json as _json
+
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ZAI_API_KEY", "zk")
+    assert ai_status(settings)[1].startswith("zai: glm-4.6v-flash")
+    seen = []
+
+    def handler(req: httpx.Request):
+        seen.append(req)
+        if req.url.host == "api.z.ai":
+            return httpx.Response(429, json={"error": {"code": "1305", "message": "overloaded"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"signal":"SELL","confidence":0.66,"reason":"lower high"}'}}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    p = make_predictor(settings)
+    assert isinstance(p, KeylessChainPredictor) and p.name == "zai"
+    assert [b.name for b in p.chain] == ["zai", "kilo", "blockrun", "ovh", "zai-text"]
+    d = await p.predict(b"png", {"a": 1}, 9.7)
+    await p.aclose()
+    assert d.signal is Signal.SELL and d.source == "zai" and d.model.startswith("kilo:")
+    hosts = [r.url.host for r in seen]
+    assert hosts == ["api.z.ai", "api.z.ai", "ai-gateway.kilo.ai"]  # one retry on 1305, then the keyless chain
+    assert seen[0].headers["authorization"] == "Bearer zk" and "authorization" not in seen[2].headers
+    body = _json.loads(seen[0].content)
+    assert body["model"] == "glm-4.6v-flash" and body["max_completion_tokens"] >= 1500
+    assert body["thinking"] == {"type": "disabled"} and "response_format" not in body and "reasoning_effort" not in body
+
+
+def test_zai_chain_skipped_without_key(monkeypatch):
+    from nextcandle.ai.keyless import ZAI_CHAIN
+
+    monkeypatch.delenv("ZAI_API_KEY", raising=False)
+    p = KeylessChainPredictor(ZAI_CHAIN)
+    assert [b.name for b in p.chain] == ["kilo", "blockrun", "ovh"]
+
+
+def test_parse_fenced_json_reply():
+    from nextcandle.ai.openai_compat import parse_signal_json
+
+    out = parse_signal_json('```json\n{"signal": "BUY", "confidence": 0.8, "reason": "x"}\n```')
+    assert out.signal == "BUY" and out.confidence == 0.8

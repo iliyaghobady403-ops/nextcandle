@@ -296,7 +296,7 @@ def main(argv: list[str] | None = None) -> None:
         common(sp)
         sp.add_argument("--no-dashboard", action="store_true")
         sp.add_argument("--no-ai", action="store_true", help="rules only, even if a key is set")
-        sp.add_argument("--ai-provider", choices=["auto", "gemini", "groq", "keyless", "openai-compatible"])
+        sp.add_argument("--ai-provider", choices=["auto", "gemini", "groq", "zai", "keyless", "openai-compatible"])
         sp.add_argument("--port", type=int)
         sp.add_argument("--host", help="dashboard bind address (default 127.0.0.1)")
         sp.add_argument("--cycles", type=int, help="stop after this many candles")
@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
 
     sp = sub.add_parser("evaluate", help="ask the AI about a sample of past candles and compare with the rules")
     common(sp)
-    sp.add_argument("--ai-provider", choices=["auto", "gemini", "groq", "keyless", "openai-compatible"])
+    sp.add_argument("--ai-provider", choices=["auto", "gemini", "groq", "zai", "keyless", "openai-compatible"])
     sp.add_argument("--days", type=float, default=14)
     sp.add_argument("--csv")
     sp.add_argument("--samples", type=int, default=40)

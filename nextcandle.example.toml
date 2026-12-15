@@ -12,7 +12,7 @@ candles = 120
 
 [ai]
 enabled = true
-provider = "auto"      # auto: gemini if GEMINI_API_KEY, else groq if GROQ_API_KEY, else free keyless gateways
+provider = "auto"      # auto: first of GEMINI_API_KEY / GROQ_API_KEY / ZAI_API_KEY that is set, else free keyless gateways
 allow_keyless = true   # false = no keyless fallback; without a key the rules decide alone
 model = ""             # empty = gemini-3.5-flash-lite / qwen/qwen3.8-27b
 timeout_seconds = 8    # answers later than this become NO_TRADE

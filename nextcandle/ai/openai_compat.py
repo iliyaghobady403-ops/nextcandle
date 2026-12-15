@@ -1,5 +1,7 @@
 """Any OpenAI-compatible chat API with vision: Groq (default here), OpenRouter, a local server...
 
+Also used for Z.ai (glm-4.6v-flash) and the keyless gateways; see keyless.py.
+
 Groq free tier (checked Dec 2026, console.groq.com/docs/rate-limits): qwen/qwen3.8-27b,
 10 requests/min, 100 requests/day, 8K tokens/min. Each image costs about 2K input tokens.
 """
@@ -56,7 +58,15 @@ class OpenAICompatPredictor:
         reasoning_effort: str = "none",
         name: str = "groq",
         client: httpx.AsyncClient | None = None,
+        max_tokens: int = 300,
+        extra_body: dict[str, Any] | None = None,
+        json_mode: bool = True,
+        retries_on_429: int = 0,
     ):
+        self.max_tokens = max_tokens
+        self.extra_body = dict(extra_body or {})
+        self.json_mode = json_mode
+        self.retries_on_429 = retries_on_429
         self.name = name
         self.model = model
         self.base_url = base_url.rstrip("/")
@@ -75,15 +85,25 @@ class OpenAICompatPredictor:
             "model": self.model,
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}],
             "temperature": self.temperature,
-            "max_completion_tokens": 300,
-            "response_format": {"type": "json_object"},
+            "max_completion_tokens": self.max_tokens,
         }
+        if self.json_mode:
+            body["response_format"] = {"type": "json_object"}
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
+        body.update(self.extra_body)
         return body
 
-    async def _call(self, image_png: bytes | None, market: dict[str, Any]) -> SignalOut:
-        r = await self._http.post(f"{self.base_url}/chat/completions", json=self._body(image_png, market))
+    async def _call(self, image_png: bytes | None, market: dict[str, Any], limit: float = 60.0) -> SignalOut:
+        t0 = time.perf_counter()
+        body = self._body(image_png, market)
+        for attempt in range(self.retries_on_429 + 1):
+            r = await self._http.post(f"{self.base_url}/chat/completions", json=body)
+            pause = 0.4 * (attempt + 1)
+            # busy (e.g. Z.ai code 1305 "overloaded"): retry only while a real answer still fits in the window
+            if r.status_code != 429 or attempt == self.retries_on_429 or limit - (time.perf_counter() - t0) - pause < 4.0:
+                break
+            await asyncio.sleep(pause)
         if r.status_code >= 400:
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
         msg = r.json()["choices"][0]["message"]
@@ -95,7 +115,7 @@ class OpenAICompatPredictor:
         if not self.budget.take():
             return Decision(Signal.NO_TRADE, 0.0, "daily AI budget used up", self.name, error="budget")
         try:
-            out = await asyncio.wait_for(self._call(image_png, market), timeout=limit)
+            out = await asyncio.wait_for(self._call(image_png, market, limit), timeout=limit)
         except TimeoutError:
             return Decision(Signal.NO_TRADE, 0.0, f"no answer within {limit:.1f}s", self.name, (time.perf_counter() - t0) * 1000, timed_out=True)
         except (ValidationError, ValueError, json.JSONDecodeError) as e:

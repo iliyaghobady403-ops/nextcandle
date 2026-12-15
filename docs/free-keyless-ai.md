@@ -18,6 +18,17 @@ client created without auth headers (as `KeylessChainPredictor` does).
 GitHub Models: retired by GitHub (the docs say the inference API is no longer available to any
 customer); models.github.ai answers every request with plain "OK". Not usable.
 
+## Z.ai free tier (needs a free key, provider `zai`)
+
+Base `https://api.z.ai/api/paas/v4`, `POST /chat/completions`, Bearer `ZAI_API_KEY`.
+
+| model | vision | measured 15 Dec 2026 |
+|---|---|---|
+| glm-4.6v-flash | yes | 3.5 s with `thinking: {"type": "disabled"}` when it answers; HTTP 429 code 1305 "overloaded" on 15 of 16 spaced tries |
+| glm-4.5-flash | no, text | ~3-6 s, answers reliably |
+
+glm-4.6v-flash is a reasoning model: with thinking on, the JSON only comes after `reasoning_content`, so `max_tokens` must be 1500 or more (the bot sends 1500 and turns thinking off anyway). Chain for `provider = "zai"`: glm-4.6v-flash (one retry on 429 if 4 s are still left) > kilo > blockrun > ovh > glm-4.5-flash. The keyless part drops out with `allow_keyless = false`.
+
 ## Usage
 
 ```python
