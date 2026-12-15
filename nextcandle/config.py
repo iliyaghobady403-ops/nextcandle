@@ -7,6 +7,8 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
+PROVIDERS = ("auto", "gemini", "groq", "keyless", "openai-compatible")
+
 BROKERS = (
     "paper",
     "binance-spot-testnet",
@@ -29,7 +31,8 @@ class CaptureCfg:
 @dataclass
 class AiCfg:
     enabled: bool = True  # also needs the provider's API key in the environment
-    provider: str = "gemini"  # "gemini" (GEMINI_API_KEY), "groq" (GROQ_API_KEY) or "openai-compatible"
+    provider: str = "auto"  # "auto", "gemini" (GEMINI_API_KEY), "groq" (GROQ_API_KEY), "keyless" or "openai-compatible"
+    allow_keyless: bool = True  # "auto" may fall back to free keyless gateways when no key is set
     model: str = ""  # empty = provider default (gemini-3.5-flash-lite / qwen/qwen3.8-27b)
     fallback_model: str = ""  # gemini only: second model when the first is rate limited
     base_url: str = ""  # openai-compatible only
@@ -103,8 +106,8 @@ class Settings:
             raise ValueError("capture.lead_seconds must be between 0 and 60")
         if not 0 <= self.risk.min_confidence <= 1:
             raise ValueError("risk.min_confidence must be between 0 and 1")
-        if self.ai.provider not in ("gemini", "groq", "openai-compatible"):
-            raise ValueError("ai.provider must be gemini, groq or openai-compatible")
+        if self.ai.provider not in PROVIDERS:
+            raise ValueError(f"ai.provider must be one of {PROVIDERS}")
         if self.ai.call_when not in ("always", "rules_fire"):
             raise ValueError("ai.call_when must be always or rules_fire")
         if self.risk.trade_amount <= 0:

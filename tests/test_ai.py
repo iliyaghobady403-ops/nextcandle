@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from nextcandle.ai import GeminiPredictor, MockPredictor, OpenAICompatPredictor, ai_status, make_predictor
+from nextcandle.ai import GeminiPredictor, KeylessChainPredictor, MockPredictor, OpenAICompatPredictor, ai_status, make_predictor
 from nextcandle.ai.gemini import SignalOut
 from nextcandle.ai.openai_compat import parse_signal_json
 from nextcandle.models import Signal
@@ -112,11 +112,64 @@ async def test_mock_predictor_follows_votes():
 def test_ai_status_without_keys(settings, monkeypatch):
     for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
         monkeypatch.delenv(k, raising=False)
+    ok, why = ai_status(settings)  # provider "auto" falls back to the keyless chain
+    assert ok and "keyless" in why
+    assert isinstance(make_predictor(settings), KeylessChainPredictor)
+    settings.ai.allow_keyless = False
+    assert ai_status(settings)[0] is False and make_predictor(settings) is None
+    settings.ai.provider = "gemini"
     ok, why = ai_status(settings)
     assert not ok and "GEMINI_API_KEY" in why
-    assert make_predictor(settings) is None
-    settings.ai.provider = "groq"
+    settings.ai.provider = "auto"
     monkeypatch.setenv("GROQ_API_KEY", "x")
     ok, why = ai_status(settings)
     assert ok and "qwen" in why
     assert isinstance(make_predictor(settings), OpenAICompatPredictor)
+    monkeypatch.setenv("GEMINI_API_KEY", "y")
+    assert ai_status(settings)[1].startswith("gemini")
+
+
+def _chain_client(responses, seen):
+    def handler(req: httpx.Request):
+        seen.append(req)
+        host = req.url.host
+        code, content = responses[host]
+        if code == 200:
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+        return httpx.Response(code, text=content)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def test_keyless_chain_falls_through_and_sends_no_auth():
+    from nextcandle.ai.keyless import BLOCKRUN, KILO, OVH_VL
+
+    seen = []
+    p = KeylessChainPredictor((KILO, BLOCKRUN, OVH_VL), timeout_s=5)
+    await p._http.aclose()
+    p._http = _chain_client({"ai-gateway.kilo.ai": (429, "busy"), "blockrun.ai": (200, '{"signal":"BUY","confidence":0.7,"reason":"higher low"}'), "oai.endpoints.kepler.ai.cloud.ovh.net": (500, "x")}, seen)
+    for part in p._parts:
+        part._http = p._http
+    d = await p.predict(b"png", {"a": 1}, 8)
+    assert d.signal is Signal.BUY and d.source == "keyless" and d.model.startswith("blockrun:")
+    assert [r.url.host for r in seen] == ["ai-gateway.kilo.ai", "blockrun.ai"]
+    assert all("authorization" not in r.headers for r in seen)
+
+
+async def test_keyless_chain_all_down_is_no_trade():
+    from nextcandle.ai.keyless import BLOCKRUN, KILO
+
+    p = KeylessChainPredictor((KILO, BLOCKRUN), timeout_s=5)
+    await p._http.aclose()
+    p._http = _chain_client({"ai-gateway.kilo.ai": (429, "busy"), "blockrun.ai": (429, "busy")}, [])
+    for part in p._parts:
+        part._http = p._http
+    d = await p.predict(None, {}, 8)
+    assert d.signal is Signal.NO_TRADE and "kilo" in d.error and not d.timed_out
+
+
+async def test_keyless_out_of_time_counts_as_late():
+    p = KeylessChainPredictor(timeout_s=5)
+    d = await p.predict(None, {}, 0.5)  # under 1 s left: no backend is even tried
+    assert d.signal is Signal.NO_TRADE and d.timed_out
+    await p.aclose()

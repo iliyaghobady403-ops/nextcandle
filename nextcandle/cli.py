@@ -208,7 +208,7 @@ def cmd_evaluate(a: argparse.Namespace) -> None:
     from .ai import ai_status, make_predictor
     from .research import evaluate_ai
 
-    s = _settings(a)
+    s = _settings(a, **({"ai": {"provider": a.ai_provider}} if a.ai_provider else {}))
     ok, note = ai_status(s)
     if not ok:
         sys.exit(f"evaluate needs an AI key: {note}")
@@ -216,12 +216,13 @@ def cmd_evaluate(a: argparse.Namespace) -> None:
     candles = asyncio.run(_candles(s, a.days, a.csv))
 
     def progress(i: int, n: int, row: dict[str, Any]) -> None:
-        print(f"  {i}/{n} ai={row['ai']} rules={row['rules']} move={row['move']:+d} {row['latency_ms']} ms {row['error'] or ''}", flush=True)
+        print(f"  {i}/{n} ai={row['ai']} rules={row['rules']} move={row['move']:+d} {row['latency_ms']} ms {row['model']} {'LATE' if row['late'] else ''} {row['error'] or ''}", flush=True)
 
-    r = asyncio.run(evaluate_ai(candles, pred, s.symbol, s.interval, a.samples, a.rpm, fee_bps=a.fee_bps, progress=progress, send_image=s.ai.send_image))
+    deadline = min(s.ai.timeout_seconds, s.capture.lead_seconds - 0.3)
+    r = asyncio.run(evaluate_ai(candles, pred, s.symbol, s.interval, a.samples, a.rpm, fee_bps=a.fee_bps, progress=progress, send_image=s.ai.send_image, deadline_s=deadline))
     if a.out:
         Path(a.out).write_text(json.dumps(r, indent=2))
-    print(f"\n{note}, {r['samples']} past candles, {r['ai_errors']} errors, median latency {r['ai_latency_ms_median']} ms")
+    print(f"\n{note}, {r['samples']} past candles: {r['ai_answered']} answered in time, {r['ai_late']} too late (skipped), {r['ai_errors']} errors; latency median {r['ai_latency_ms_median']} ms, p90 {r['ai_latency_ms_p90']} ms")
     _table({"ai": r["ai"], "rules (same candles)": r["rules_same_candles"], "coin flip": r["coin_flip_same_candles"]})
 
 
@@ -295,7 +296,7 @@ def main(argv: list[str] | None = None) -> None:
         common(sp)
         sp.add_argument("--no-dashboard", action="store_true")
         sp.add_argument("--no-ai", action="store_true", help="rules only, even if a key is set")
-        sp.add_argument("--ai-provider", choices=["gemini", "groq", "openai-compatible"])
+        sp.add_argument("--ai-provider", choices=["auto", "gemini", "groq", "keyless", "openai-compatible"])
         sp.add_argument("--port", type=int)
         sp.add_argument("--host", help="dashboard bind address (default 127.0.0.1)")
         sp.add_argument("--cycles", type=int, help="stop after this many candles")
@@ -338,6 +339,7 @@ def main(argv: list[str] | None = None) -> None:
 
     sp = sub.add_parser("evaluate", help="ask the AI about a sample of past candles and compare with the rules")
     common(sp)
+    sp.add_argument("--ai-provider", choices=["auto", "gemini", "groq", "keyless", "openai-compatible"])
     sp.add_argument("--days", type=float, default=14)
     sp.add_argument("--csv")
     sp.add_argument("--samples", type=int, default=40)

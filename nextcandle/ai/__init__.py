@@ -5,10 +5,11 @@ import os
 from ..config import Settings
 from .base import Predictor
 from .gemini import GeminiPredictor
+from .keyless import KeylessChainPredictor
 from .mock import MockPredictor
 from .openai_compat import GROQ_BASE, GROQ_VISION_MODEL, OpenAICompatPredictor
 
-__all__ = ["Predictor", "GeminiPredictor", "MockPredictor", "OpenAICompatPredictor", "make_predictor", "ai_status"]
+__all__ = ["Predictor", "GeminiPredictor", "MockPredictor", "OpenAICompatPredictor", "KeylessChainPredictor", "make_predictor", "ai_status", "resolve_provider"]
 
 DEFAULT_MODELS = {"gemini": "gemini-3.5-flash-lite", "groq": GROQ_VISION_MODEL}
 KEY_ENV = {"gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "groq": ("GROQ_API_KEY",), "openai-compatible": ("OPENAI_API_KEY",)}
@@ -22,26 +23,45 @@ def _key(provider: str, override_env: str = "") -> str | None:
     return None
 
 
+def resolve_provider(s: Settings) -> str | None:
+    """'auto' becomes gemini or groq when their key is set, otherwise the keyless chain (if allowed)."""
+    p = s.ai.provider
+    if p != "auto":
+        return p
+    for cand in ("gemini", "groq"):
+        if _key(cand):
+            return cand
+    return "keyless" if s.ai.allow_keyless else None
+
+
 def ai_status(s: Settings) -> tuple[bool, str]:
     """(enabled, human reason) for the dashboard and logs."""
     if not s.ai.enabled:
         return False, "AI turned off in config (rules only)"
-    if not _key(s.ai.provider, s.ai.api_key_env):
-        env = s.ai.api_key_env or " / ".join(KEY_ENV.get(s.ai.provider, ("?",)))
+    p = resolve_provider(s)
+    if p is None:
+        return False, "AI off: no GEMINI_API_KEY / GROQ_API_KEY and keyless is disabled (rules only)"
+    if p == "keyless":
+        return True, "keyless: free gateways, no key (kilo > blockrun > ovh)"
+    if not _key(p, s.ai.api_key_env):
+        env = s.ai.api_key_env or " / ".join(KEY_ENV.get(p, ("?",)))
         return False, f"AI off: {env} not set (rules only)"
-    return True, f"{s.ai.provider}: {s.ai.model or DEFAULT_MODELS.get(s.ai.provider, '?')}"
+    return True, f"{p}: {s.ai.model or DEFAULT_MODELS.get(p, '?')}"
 
 
 def make_predictor(s: Settings) -> Predictor | None:
     ok, _ = ai_status(s)
     if not ok:
         return None
-    key = _key(s.ai.provider, s.ai.api_key_env)
-    assert key
-    model = s.ai.model or DEFAULT_MODELS.get(s.ai.provider, "")
-    if s.ai.provider == "gemini":
+    p = resolve_provider(s)
+    if p == "keyless":
+        return KeylessChainPredictor(timeout_s=s.ai.timeout_seconds, daily_budget=s.ai.daily_request_budget)
+    key = _key(p, s.ai.api_key_env)
+    assert key and p
+    model = s.ai.model or DEFAULT_MODELS.get(p, "")
+    if p == "gemini":
         return GeminiPredictor(key, model, s.ai.timeout_seconds, s.ai.thinking_level, s.ai.temperature, s.ai.daily_request_budget, s.ai.fallback_model)
-    base = s.ai.base_url or (GROQ_BASE if s.ai.provider == "groq" else "")
+    base = s.ai.base_url or (GROQ_BASE if p == "groq" else "")
     if not base:
         raise ValueError("ai.base_url is required for provider openai-compatible")
-    return OpenAICompatPredictor(key, model, base, s.ai.timeout_seconds, s.ai.temperature, s.ai.daily_request_budget, s.ai.reasoning_effort, name=s.ai.provider)
+    return OpenAICompatPredictor(key, model, base, s.ai.timeout_seconds, s.ai.temperature, s.ai.daily_request_budget, s.ai.reasoning_effort, name=p)

@@ -242,6 +242,7 @@ async def evaluate_ai(
     send_image: bool = True,
     fee_bps: float = 10.0,
     progress: Any = None,
+    deadline_s: float = 9.7,
 ) -> dict[str, Any]:
     """Ask the AI on a random sample of past candles and compare with the rule ensemble on the SAME candles.
     The prompt carries no dates, so the model can't look the answer up from memory of the price history."""
@@ -271,22 +272,26 @@ async def evaluate_ai(
             "last_candles_ohlcv": [[k.open, k.high, k.low, k.close, round(k.volume, 4)] for k in window[-20:]],
             "ensemble": ens.summary(votes),
         }
-        d = await predictor.predict(png, payload, 15.0)
+        d = await predictor.predict(png, payload, deadline_s)
         r = nxt[i]
         one = np.zeros(len(b))
         for sc, sig in ((ai, d.signal.direction), (rules, rd.signal.direction), (rand, rng.choice([-1, 1]))):
             one[:] = 0
             one[i] = sig
             sc.add(score_votes(one, nxt, i, i + 1, fee_bps))
-        rows.append({"i": i, "ai": str(d.signal), "conf": d.confidence, "rules": str(rd.signal), "move": int(np.sign(r)), "latency_ms": round(d.latency_ms), "error": d.error})
+        rows.append({"i": i, "ai": str(d.signal), "conf": d.confidence, "rules": str(rd.signal), "move": int(np.sign(r)), "latency_ms": round(d.latency_ms), "late": d.timed_out, "error": d.error, "model": d.model, "reason": d.reason[:160]})
         if progress:
             progress(n + 1, len(idx), rows[-1])
         wait = gap - (time.monotonic() - t0)
         if wait > 0 and n < len(idx) - 1:
             await asyncio.sleep(wait)
-    lat = [r["latency_ms"] for r in rows if not r["error"]]
+    lat = [r["latency_ms"] for r in rows if not r["error"] and not r["late"]]
     return {
         "samples": len(idx),
+        "ai_late": sum(1 for r in rows if r["late"]),
+        "ai_answered": len(lat),
+        "ai_latency_ms_p90": float(np.percentile(lat, 90)) if lat else None,
+        "ai_backends": {m: sum(1 for r in rows if r["model"] == m) for m in {r["model"] for r in rows if r["model"]}},
         "ai": ai.report(),
         "rules_same_candles": rules.report(),
         "coin_flip_same_candles": rand.report(),

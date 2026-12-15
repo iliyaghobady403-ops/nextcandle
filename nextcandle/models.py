@@ -74,6 +74,7 @@ class Decision:
     timed_out: bool = False
     error: str | None = None
     votes: dict[str, int] = field(default_factory=dict)
+    model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

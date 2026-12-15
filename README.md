@@ -49,11 +49,13 @@ nextcandle paper --symbol BTCUSDT --interval 5m
 
 This trades on paper against live Binance prices (public data, no account needed) and serves the dashboard on http://127.0.0.1:8710. For settings, copy `nextcandle.example.toml` to `nextcandle.toml` and edit it.
 
-## Add an AI key
+## AI: works with no key, better with one
 
-The AI part is optional. Without a key the rule ensemble decides alone and the dashboard says "rules only (AI off)".
+Out of the box `ai.provider = "auto"` picks Gemini if `GEMINI_API_KEY` is set, then Groq if `GROQ_API_KEY` is set, and otherwise a chain of free keyless vision gateways: [Kilo Gateway](https://kilo.ai) (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`), then [BlockRun](https://blockrun.ai), then OVHcloud AI Endpoints (`qwen3-vl-30b-a3b`). No signup, no Authorization header. If one gateway is busy (HTTP 429) the next one is tried, as long as there's time left before the deadline; when none answers in time the candle is skipped.
 
-**Gemini (default).** Create a free key in [Google AI Studio](https://aistudio.google.com/apikey), then:
+The keyless gateways are shared and rate-limited per IP (Kilo allows about 200 requests an hour, BlockRun 100), so a 1m chart (60 calls an hour) fits, but don't run several bots from one IP. Your chart image and indicator numbers go to whichever gateway answers, so use a key of your own if that bothers you. To turn it off: `ai.allow_keyless = false` (then the rules decide alone and the dashboard says "rules only (AI off)"), or `--no-ai`. Details and measured latency: [docs/free-keyless-ai.md](docs/free-keyless-ai.md).
+
+**Gemini.** Create a free key in [Google AI Studio](https://aistudio.google.com/apikey), then:
 
 ```bash
 export GEMINI_API_KEY=your-key      # Windows PowerShell: $env:GEMINI_API_KEY="your-key"
@@ -142,7 +144,8 @@ docker run --rm -p 127.0.0.1:8710:8710 -e GEMINI_API_KEY nextcandle
 - The dashboard has no login. It binds to 127.0.0.1; don't expose it.
 - The live loop captures the candle while it's still forming (10 s left). Backtests use the closed candle, so live results can differ a little.
 - Free AI tiers are small and change without notice. When the budget runs out, the bot falls back to NO TRADE for AI calls.
-- The AI providers are covered by tests with mocked responses. They haven't been run against a real key yet.
+- The keyless chain has been run for real (numbers in [docs/results.md](docs/results.md)). Gemini and Groq are covered by tests with mocked responses but haven't been run against a real key yet.
+- Free keyless gateways can disappear or tighten limits at any time. When they do, the AI step just times out and the trade is skipped.
 - Binance's public data hosts can be blocked in some countries. Every source sits behind `DataSource`, so you can swap one in.
 
 ## Tests
